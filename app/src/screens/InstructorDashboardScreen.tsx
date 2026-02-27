@@ -1,6 +1,8 @@
+import ActivityIndicatorDot from '@/components/ActivityIndicatorDot';
 import { Prep1stColors } from '@/constants/theme';
+import { useFocusEffect } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     Alert,
     KeyboardAvoidingView,
@@ -15,7 +17,7 @@ import {
     View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
-import { Class, User } from '../types';
+import { Class, StudyLog, User } from '../types';
 import {
     createClass,
     deleteClass,
@@ -25,6 +27,19 @@ import {
     getStudents,
     getUserById,
 } from '../services/backend';
+
+/** Get the most recent activity timestamp from a study log (upload, feedback, or reply). */
+function getLastActivityTimestamp(log: StudyLog): number {
+    const timestamps = [
+        log.createdAt ? new Date(log.createdAt).getTime() : 0,
+        log.instructorFeedbackDate ? new Date(log.instructorFeedbackDate).getTime() : 0,
+        log.studentReplyDate ? new Date(log.studentReplyDate).getTime() : 0,
+    ];
+    if (log.instructorFeedbacks?.length) {
+        log.instructorFeedbacks.forEach((f) => timestamps.push(f.date ? new Date(f.date).getTime() : 0));
+    }
+    return Math.max(...timestamps);
+}
 
 type ViewMode = 'initial' | 'classes' | 'classSelected';
 
@@ -42,6 +57,8 @@ export default function InstructorDashboardScreen() {
     const [totalHours, setTotalHours] = useState(0);
     const [weeklyHours, setWeeklyHours] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
+    const [classLastActivity, setClassLastActivity] = useState<Record<string, number>>({});
+    const [studentLastActivity, setStudentLastActivity] = useState<Record<string, number>>({});
 
     useEffect(() => {
         if (params.classId) {
@@ -57,6 +74,13 @@ export default function InstructorDashboardScreen() {
         }
     }, [selectedClass]);
 
+    useFocusEffect(
+        useCallback(() => {
+            if (selectedClass) loadClassData();
+            else loadClasses();
+        }, [selectedClass])
+    );
+
     const loadClasses = async () => {
         if (!user) return;
         try {
@@ -65,6 +89,18 @@ export default function InstructorDashboardScreen() {
             if (instructorClasses.length === 0) {
                 setViewMode('initial');
             }
+            const activityMap: Record<string, number> = {};
+            await Promise.all(
+                instructorClasses.map(async (c) => {
+                    const logs = await getStudyLogsByClass(c.id);
+                    const unacknowledged = logs.filter((l) => !l.instructorAcknowledgedAt);
+                    const maxTs = unacknowledged.length
+                        ? Math.max(...unacknowledged.map(getLastActivityTimestamp))
+                        : 0;
+                    activityMap[c.id] = maxTs;
+                })
+            );
+            setClassLastActivity(activityMap);
         } catch (error) {
             console.error('Error loading classes:', error);
         }
@@ -89,7 +125,6 @@ export default function InstructorDashboardScreen() {
             const allStudents = await getStudents();
             const classStudentIds = selectedClass.studentIds;
             const studentsInClass = allStudents.filter((s) => classStudentIds.includes(s.id));
-            setClassStudents(studentsInClass);
 
             const logs = await getStudyLogsByClass(selectedClass.id);
             const total = logs.reduce((sum, log) => sum + log.hours, 0);
@@ -100,6 +135,30 @@ export default function InstructorDashboardScreen() {
             const weeklyLogs = logs.filter((log) => new Date(log.date) >= weekAgo);
             const weeklyTotal = weeklyLogs.reduce((sum, log) => sum + log.hours, 0);
             setWeeklyHours(weeklyTotal);
+
+            const studentActivity: Record<string, number> = {};
+            let classMaxTs = 0;
+            for (const log of logs) {
+                if (log.instructorAcknowledgedAt) continue;
+                const ts = getLastActivityTimestamp(log);
+                classMaxTs = Math.max(classMaxTs, ts);
+                studentActivity[log.studentId] = Math.max(
+                    studentActivity[log.studentId] ?? 0,
+                    ts
+                );
+            }
+            setStudentLastActivity(studentActivity);
+            setClassLastActivity((prev) => ({
+                ...prev,
+                [selectedClass.id]: classMaxTs,
+            }));
+
+            const sorted = [...studentsInClass].sort((a, b) => {
+                const tsA = studentActivity[a.id] ?? 0;
+                const tsB = studentActivity[b.id] ?? 0;
+                return tsB - tsA;
+            });
+            setClassStudents(sorted);
         } catch (error) {
             console.error('Error loading class data:', error);
         }
@@ -214,7 +273,14 @@ export default function InstructorDashboardScreen() {
                         await loadClasses();
                         setViewMode('classes');
                     }}>
-                    <Text style={styles.secondaryButtonText}>View Classes</Text>
+                    <View style={styles.buttonWithDot}>
+                        <Text style={styles.secondaryButtonText}>View Classes</Text>
+                        <ActivityIndicatorDot
+                            visible={
+                                Object.values(classLastActivity).some((ts) => ts > 0)
+                            }
+                        />
+                    </View>
                 </TouchableOpacity>
             </View>
             <View style={styles.bottomLogoutContainer}>
@@ -261,7 +327,12 @@ export default function InstructorDashboardScreen() {
                                 }}>
                                 <View style={styles.classCardHeader}>
                                     <View style={styles.classCardInfo}>
-                                        <Text style={styles.classCardName}>{classItem.name}</Text>
+                                        <View style={styles.classCardTitleRow}>
+                                            <Text style={styles.classCardName}>{classItem.name}</Text>
+                                            <ActivityIndicatorDot
+                                                visible={(classLastActivity[classItem.id] ?? 0) > 0}
+                                            />
+                                        </View>
                                         <Text style={styles.classCardCode}>Code: {classItem.code}</Text>
                                         <Text style={styles.classCardStudents}>
                                             {classItem.studentIds.length} student{classItem.studentIds.length !== 1 ? 's' : ''}
@@ -298,7 +369,12 @@ export default function InstructorDashboardScreen() {
                         <Text style={styles.backButton}>← Back</Text>
                     </TouchableOpacity>
                     <View style={styles.headerTitleContainer}>
-                        <Text style={styles.headerTitle}>{selectedClass.name}</Text>
+                        <View style={styles.headerTitleRow}>
+                            <Text style={styles.headerTitle}>{selectedClass.name}</Text>
+                            <ActivityIndicatorDot
+                                visible={(classLastActivity[selectedClass.id] ?? 0) > 0}
+                            />
+                        </View>
                         <Text style={styles.headerSubtitle}>Code: {selectedClass.code}</Text>
                     </View>
                     <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
@@ -338,18 +414,30 @@ export default function InstructorDashboardScreen() {
                         </View>
                     ) : (
                         <View style={styles.studentsList}>
-                            {classStudents.map((student) => (
-                                <TouchableOpacity
-                                    key={student.id}
-                                    style={styles.studentCard}
-                                    onPress={() => handleStudentPress(student)}>
-                                    <View style={styles.studentInfo}>
-                                        <Text style={styles.studentName}>{student.name}</Text>
-                                        <Text style={styles.studentEmail}>{student.email}</Text>
-                                    </View>
-                                    <Text style={styles.viewDetails}>View Details →</Text>
-                                </TouchableOpacity>
-                            ))}
+                            {classStudents.map((student) => {
+                                const maxTsInClass = Math.max(
+                                    ...Object.values(studentLastActivity),
+                                    0
+                                );
+                                const isMostRecent =
+                                    (studentLastActivity[student.id] ?? 0) === maxTsInClass &&
+                                    maxTsInClass > 0;
+                                return (
+                                    <TouchableOpacity
+                                        key={student.id}
+                                        style={styles.studentCard}
+                                        onPress={() => handleStudentPress(student)}>
+                                        <View style={styles.studentInfo}>
+                                            <View style={styles.studentNameRow}>
+                                                <Text style={styles.studentName}>{student.name}</Text>
+                                                <ActivityIndicatorDot visible={isMostRecent} />
+                                            </View>
+                                            <Text style={styles.studentEmail}>{student.email}</Text>
+                                        </View>
+                                        <Text style={styles.viewDetails}>View Details →</Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
                         </View>
                     )}
                 </ScrollView>
@@ -522,6 +610,22 @@ const styles = StyleSheet.create({
         color: Prep1stColors.gold,
         fontSize: 18,
         fontWeight: '600',
+    },
+    buttonWithDot: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    classCardTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    headerTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    studentNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
     },
     content: {
         flex: 1,

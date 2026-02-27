@@ -20,7 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const BACKEND_SERVICE = process.env.EXPO_PUBLIC_BACKEND_SERVICE || 'local';
     
-    if (BACKEND_SERVICE === 'firebase') {
+    if (BACKEND_SERVICE === 'firebase' && auth) {
       // Listen to Firebase Auth state changes
       const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
         try {
@@ -53,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       
       return () => unsubscribe();
     } else {
-      // Use local storage
+      // Use local storage (or Firebase not configured - e.g. Expo Go without .env)
       loadUser();
     }
   }, []);
@@ -64,11 +64,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await initializeSampleData();
       
       const BACKEND_SERVICE = process.env.EXPO_PUBLIC_BACKEND_SERVICE || 'local';
-      if (BACKEND_SERVICE === 'firebase') {
+      if (BACKEND_SERVICE === 'firebase' && auth) {
         // Firebase Auth state listener will handle this
         return;
       }
-      
+
       const currentUser = await getCurrentUser();
       setUser(currentUser);
     } catch (error) {

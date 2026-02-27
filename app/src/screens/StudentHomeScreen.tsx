@@ -1,8 +1,10 @@
+import ActivityIndicatorDot from '@/components/ActivityIndicatorDot';
 import { Prep1stColors } from '@/constants/theme';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { useFocusEffect } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     Alert,
     KeyboardAvoidingView,
@@ -44,14 +46,20 @@ export default function StudentHomeScreen() {
     const [imageUris, setImageUris] = useState<string[]>([]);
     const [todayHours, setTodayHours] = useState(0);
     const [totalHours, setTotalHours] = useState(0);
+    const [classesWithInstructorReply, setClassesWithInstructorReply] = useState<Set<string>>(new Set());
 
     useEffect(() => {
+        loadClasses();
         if (params.classId) {
             loadClass(params.classId);
-        } else {
-            loadClasses();
         }
     }, [params.classId]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadClasses();
+        }, [])
+    );
 
     useEffect(() => {
         if (selectedClass) {
@@ -67,6 +75,19 @@ export default function StudentHomeScreen() {
             if (studentClasses.length === 0) {
                 setViewMode('initial');
             }
+            const withReply = new Set<string>();
+            await Promise.all(
+                studentClasses.map(async (c) => {
+                    const logs = await getStudyLogsByStudentAndClass(user.id, c.id);
+                    const hasUnackReply = logs.some(
+                        (log) =>
+                            (!!log.instructorFeedback || !!(log.instructorFeedbacks && log.instructorFeedbacks.length > 0)) &&
+                            !log.studentAcknowledgedAt
+                    );
+                    if (hasUnackReply) withReply.add(c.id);
+                })
+            );
+            setClassesWithInstructorReply(withReply);
         } catch (error) {
             console.error('Error loading classes:', error);
         }
@@ -287,7 +308,12 @@ export default function StudentHomeScreen() {
                         await loadClasses();
                         setViewMode('classes');
                     }}>
-                    <Text style={styles.secondaryButtonText}>Show Classes</Text>
+                    <View style={styles.buttonWithDot}>
+                        <Text style={styles.secondaryButtonText}>Show Classes</Text>
+                        <ActivityIndicatorDot
+                            visible={classesWithInstructorReply.size > 0}
+                        />
+                    </View>
                 </TouchableOpacity>
             </View>
             <View style={styles.bottomLogoutContainer}>
@@ -326,7 +352,12 @@ export default function StudentHomeScreen() {
                                 setSelectedClass(classItem);
                                 setViewMode('classSelected');
                             }}>
-                            <Text style={styles.classCardName}>{classItem.name}</Text>
+                            <View style={styles.classCardTitleRow}>
+                                <Text style={styles.classCardName}>{classItem.name}</Text>
+                                <ActivityIndicatorDot
+                                    visible={classesWithInstructorReply.has(classItem.id)}
+                                />
+                            </View>
                             <Text style={styles.classCardCode}>Code: {classItem.code}</Text>
                         </TouchableOpacity>
                     ))}
@@ -351,7 +382,12 @@ export default function StudentHomeScreen() {
                         <Text style={styles.backButton}>← Back</Text>
                     </TouchableOpacity>
                     <View style={styles.headerTitleContainer}>
-                        <Text style={styles.classHeaderTitle}>{selectedClass.name}</Text>
+                        <View style={styles.headerTitleRow}>
+                            <Text style={styles.classHeaderTitle}>{selectedClass.name}</Text>
+                            <ActivityIndicatorDot
+                                visible={classesWithInstructorReply.has(selectedClass.id)}
+                            />
+                        </View>
                     </View>
                     <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
                         <Text style={styles.logoutText}>Logout</Text>
@@ -468,7 +504,12 @@ export default function StudentHomeScreen() {
                                 params: { classId: selectedClass.id },
                             })
                         }>
-                        <Text style={styles.historyButtonText}>View Study History</Text>
+                        <View style={styles.historyButtonRow}>
+                            <Text style={styles.historyButtonText}>View Study History</Text>
+                            <ActivityIndicatorDot
+                                visible={classesWithInstructorReply.has(selectedClass.id)}
+                            />
+                        </View>
                     </TouchableOpacity>
                 </ScrollView>
             </KeyboardAvoidingView>
@@ -654,6 +695,18 @@ const styles = StyleSheet.create({
         color: Prep1stColors.gold,
         fontSize: 18,
         fontWeight: '600',
+    },
+    buttonWithDot: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    classCardTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    headerTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
     },
     classesHeader: {
         flexDirection: 'row',
@@ -908,6 +961,10 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
         color: Prep1stColors.gold,
+    },
+    historyButtonRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
     },
     modalOverlay: {
         flex: 1,

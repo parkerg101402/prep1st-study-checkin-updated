@@ -1,7 +1,8 @@
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
+import { getAuth, initializeAuth, getReactNativePersistence, Auth } from 'firebase/auth';
 import { getFirestore, Firestore } from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
+import ReactNativeAsyncStorage from '@react-native-async-storage/async-storage';
 
 // Firebase configuration from environment variables
 // Expo automatically makes EXPO_PUBLIC_* variables available at runtime
@@ -15,22 +16,35 @@ const firebaseConfig = {
   measurementId: process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID,
 };
 
-// Initialize Firebase (only if not already initialized)
-let app: FirebaseApp;
-let auth: Auth;
-let db: Firestore;
-let storage: FirebaseStorage;
+// Initialize Firebase only when we have valid config (for Expo Go / local dev without .env, skip init)
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+let db: Firestore | null = null;
+let storage: FirebaseStorage | null = null;
 
-if (getApps().length === 0) {
-  app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  storage = getStorage(app);
+const hasValidConfig = firebaseConfig.apiKey && typeof firebaseConfig.apiKey === 'string';
+
+if (hasValidConfig) {
+  try {
+    if (getApps().length === 0) {
+      app = initializeApp(firebaseConfig);
+      // Use AsyncStorage for auth persistence in Expo Go / React Native
+      auth = initializeAuth(app, {
+        persistence: getReactNativePersistence(ReactNativeAsyncStorage),
+      });
+    } else {
+      app = getApps()[0] as FirebaseApp;
+      auth = getAuth(app);
+    }
+    db = getFirestore(app);
+    storage = getStorage(app);
+  } catch (error) {
+    console.warn('[firebase] Failed to initialize. Using local backend.', error);
+  }
 } else {
-  app = getApps()[0];
-  auth = getAuth(app);
-  db = getFirestore(app);
-  storage = getStorage(app);
+  console.warn(
+    '[firebase] EXPO_PUBLIC_FIREBASE_* env vars missing. Using local backend (AsyncStorage) for Expo Go.'
+  );
 }
 
 export { app, auth, db, storage };

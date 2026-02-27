@@ -490,9 +490,33 @@ export const saveStudyLog = async (log: StudyLog): Promise<void> => {
   if (log.imageUris && log.imageUris.length > 0) {
     firestoreData.imageUris = log.imageUris;
   }
+  if (log.instructorFeedback) {
+    firestoreData.instructorFeedback = log.instructorFeedback;
+  }
+  if (log.instructorFeedbackDate) {
+    firestoreData.instructorFeedbackDate = log.instructorFeedbackDate;
+  }
+  if (log.instructorFeedbacks && log.instructorFeedbacks.length > 0) {
+    firestoreData.instructorFeedbacks = log.instructorFeedbacks;
+  }
+  if (log.studentReply) {
+    firestoreData.studentReply = log.studentReply;
+  }
+  if (log.studentReplyDate) {
+    firestoreData.studentReplyDate = log.studentReplyDate;
+  }
+  if (log.studentReplies && log.studentReplies.length > 0) {
+    firestoreData.studentReplies = log.studentReplies;
+  }
+  if (log.studentAcknowledgedAt) {
+    firestoreData.studentAcknowledgedAt = log.studentAcknowledgedAt;
+  }
+  if (log.instructorAcknowledgedAt) {
+    firestoreData.instructorAcknowledgedAt = log.instructorAcknowledgedAt;
+  }
 
   const logRef = doc(db, 'studyLogs', log.id);
-  await setDoc(logRef, firestoreData);
+  await setDoc(logRef, firestoreData, { merge: true });
 };
 
 /**

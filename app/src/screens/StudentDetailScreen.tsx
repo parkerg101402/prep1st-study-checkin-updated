@@ -1,18 +1,23 @@
+import HomeworkImageViewer from '@/components/HomeworkImageViewer';
+import ActivityIndicatorDot from '@/components/ActivityIndicatorDot';
 import { Prep1stColors } from '@/constants/theme';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
+    Alert,
     Dimensions,
+    KeyboardAvoidingView,
     Modal,
     Platform,
     ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
-import { getClassById, getStudyLogsByStudent, getStudyLogsByStudentAndClass, getUserById } from '../services/backend';
+import { getClassById, getStudyLogsByStudent, getStudyLogsByStudentAndClass, getUserById, saveStudyLog } from '../services/backend';
 import { StudyLog, User } from '../types';
 
 export default function StudentDetailScreen() {
@@ -23,6 +28,10 @@ export default function StudentDetailScreen() {
   const [weeklyHours, setWeeklyHours] = useState(0);
   const [selectedImage, setSelectedImage] = useState<{ uris: string[]; index: number } | null>(null);
   const [className, setClassName] = useState<string | null>(null);
+  const [feedbackModalLog, setFeedbackModalLog] = useState<StudyLog | null>(null);
+  const [feedbackModalMode, setFeedbackModalMode] = useState<'edit' | 'add' | null>(null);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [savingFeedback, setSavingFeedback] = useState(false);
 
   useEffect(() => {
     if (studentId) {
@@ -132,6 +141,94 @@ export default function StudentDetailScreen() {
     });
   };
 
+  const getFeedbackFromLog = (log: StudyLog): Array<{ text: string; date: string }> => {
+    if (log.instructorFeedbacks && log.instructorFeedbacks.length > 0) {
+      return log.instructorFeedbacks;
+    }
+    if (log.instructorFeedback) {
+      return [{ text: log.instructorFeedback, date: log.instructorFeedbackDate || log.createdAt || new Date().toISOString() }];
+    }
+    return [];
+  };
+
+  const getRepliesFromLog = (log: StudyLog): Array<{ text: string; date: string }> => {
+    if (log.studentReplies && log.studentReplies.length > 0) {
+      return log.studentReplies;
+    }
+    if (log.studentReply) {
+      return [{ text: log.studentReply, date: log.studentReplyDate || log.createdAt || new Date().toISOString() }];
+    }
+    return [];
+  };
+
+  const openFeedbackModal = (log: StudyLog, mode: 'edit' | 'add') => {
+    setFeedbackModalLog(log);
+    setFeedbackModalMode(mode);
+    const feedbacks = getFeedbackFromLog(log);
+    setFeedbackText(mode === 'edit' && feedbacks.length > 0 ? feedbacks[feedbacks.length - 1].text : '');
+  };
+
+  const saveFeedback = async () => {
+    if (!feedbackModalLog || !feedbackModalMode) return;
+    setSavingFeedback(true);
+    try {
+      const feedbacks = getFeedbackFromLog(feedbackModalLog);
+      let newFeedbacks: Array<{ text: string; date: string }>;
+      if (feedbackModalMode === 'edit' && feedbacks.length > 0) {
+        newFeedbacks = [...feedbacks.slice(0, -1)];
+        if (feedbackText.trim()) {
+          newFeedbacks.push({ text: feedbackText.trim(), date: new Date().toISOString() });
+        }
+      } else {
+        newFeedbacks = [...feedbacks];
+        if (feedbackText.trim()) {
+          newFeedbacks.push({ text: feedbackText.trim(), date: new Date().toISOString() });
+        }
+      }
+      const lastFeedback = newFeedbacks.length > 0 ? newFeedbacks[newFeedbacks.length - 1] : null;
+      const updatedLog: StudyLog = {
+        ...feedbackModalLog,
+        instructorFeedbacks: newFeedbacks,
+        instructorFeedback: lastFeedback?.text,
+        instructorFeedbackDate: lastFeedback?.date,
+      };
+      await saveStudyLog(updatedLog);
+      const idx = logs.findIndex((l) => l.id === feedbackModalLog.id);
+      if (idx >= 0) {
+        const newLogs = [...logs];
+        newLogs[idx] = updatedLog;
+        setLogs(newLogs);
+      }
+      setFeedbackModalLog(null);
+      setFeedbackModalMode(null);
+      setFeedbackText('');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to save feedback');
+      console.error('Save feedback error:', error);
+    } finally {
+      setSavingFeedback(false);
+    }
+  };
+
+  const acknowledgeLog = async (log: StudyLog) => {
+    try {
+      const updatedLog: StudyLog = {
+        ...log,
+        instructorAcknowledgedAt: new Date().toISOString(),
+      };
+      await saveStudyLog(updatedLog);
+      const idx = logs.findIndex((l) => l.id === log.id);
+      if (idx >= 0) {
+        const newLogs = [...logs];
+        newLogs[idx] = updatedLog;
+        setLogs(newLogs);
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Failed to acknowledge');
+      console.error('Acknowledge error:', error);
+    }
+  };
+
   if (!student) {
     return (
       <View style={styles.container}>
@@ -198,9 +295,14 @@ export default function StudentDetailScreen() {
               <View key={log.id} style={styles.logCard}>
                 <View style={styles.logHeader}>
                   <View style={styles.logDateContainer}>
-                    <Text style={styles.logDate}>
-                      {formatDate(log.date)}
-                    </Text>
+                    <View style={styles.logDateRow}>
+                      <Text style={styles.logDate}>
+                        {formatDate(log.date)}
+                      </Text>
+                      <ActivityIndicatorDot
+                        visible={!log.instructorAcknowledgedAt}
+                      />
+                    </View>
                     {log.subject && (
                       <Text style={styles.logSubject}>{log.subject}</Text>
                     )}
@@ -241,14 +343,69 @@ export default function StudentDetailScreen() {
                 {log.notes && (
                   <Text style={styles.logNotes}>{log.notes}</Text>
                 )}
+                {(() => {
+                  const feedbacks = getFeedbackFromLog(log);
+                  return feedbacks.length > 0 && (
+                    <View style={styles.feedbackSection}>
+                      <Text style={styles.feedbackLabel}>Your feedback{feedbacks.length > 1 ? 's' : ''}:</Text>
+                      {feedbacks.map((f, i) => (
+                        <Text key={i} style={styles.feedbackText}>
+                          {f.text}
+                        </Text>
+                      ))}
+                      {(() => {
+                        const replies = getRepliesFromLog(log);
+                        return replies.length > 0 && (
+                          <>
+                            <Text style={styles.replyLabel}>Student reply{replies.length > 1 ? 's' : ''}:</Text>
+                            {replies.map((r, i) => (
+                              <Text key={i} style={styles.replyText}>
+                                {r.text}
+                              </Text>
+                            ))}
+                          </>
+                        );
+                      })()}
+                    </View>
+                  );
+                })()}
+                <View style={styles.feedbackButtonsRow}>
+                  <TouchableOpacity
+                    style={styles.feedbackButton}
+                    onPress={() => openFeedbackModal(log, getFeedbackFromLog(log).length > 0 ? 'edit' : 'add')}>
+                    <Text style={styles.feedbackButtonText}>
+                      {getFeedbackFromLog(log).length > 0 ? 'Edit Feedback' : 'Add Feedback'}
+                    </Text>
+                  </TouchableOpacity>
+                  {getFeedbackFromLog(log).length > 0 && (
+                    <TouchableOpacity
+                      style={styles.feedbackButton}
+                      onPress={() => openFeedbackModal(log, 'add')}>
+                      <Text style={styles.feedbackButtonText}>Add Feedback</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                <TouchableOpacity
+                  style={styles.acknowledgeButton}
+                  onPress={() => acknowledgeLog(log)}>
+                  <Text style={styles.acknowledgeButtonText}>Tap to acknowledge</Text>
+                </TouchableOpacity>
               </View>
             ))}
           </View>
         )}
       </ScrollView>
 
-      {/* Full Screen Image Modal */}
-      {selectedImage && (
+      {/* Full Screen Image Modal - Android uses react-native-gesture-image-viewer for zoom */}
+      {Platform.OS === 'android' && selectedImage && (
+        <HomeworkImageViewer
+          visible={true}
+          imageUris={selectedImage.uris}
+          initialIndex={selectedImage.index}
+          onClose={() => setSelectedImage(null)}
+        />
+      )}
+      {Platform.OS !== 'android' && selectedImage && (
         <Modal
           visible={true}
           transparent={true}
@@ -260,7 +417,6 @@ export default function StudentDetailScreen() {
               onPress={() => setSelectedImage(null)}>
               <Text style={styles.modalCloseText}>✕ Close</Text>
             </TouchableOpacity>
-            
             <View style={styles.modalImageWrapper}>
               <ScrollView
                 horizontal
@@ -282,16 +438,14 @@ export default function StudentDetailScreen() {
                   <View key={imageIndex} style={styles.modalImageContainer}>
                     <ScrollView
                       maximumZoomScale={5}
-                      minimumZoomScale={1}
+                      minimumZoomScale={0.5}
                       showsVerticalScrollIndicator={false}
                       showsHorizontalScrollIndicator={false}
                       contentContainerStyle={styles.zoomContainer}
                       style={styles.zoomScrollView}
                       bouncesZoom={true}
                       scrollEventThrottle={16}
-                      centerContent={Platform.OS === 'android'}
-                      nestedScrollEnabled={Platform.OS === 'android'}
-                      overScrollMode={Platform.OS === 'android' ? 'always' : 'auto'}>
+                      centerContent={true}>
                       <Image
                         source={{ uri: imageUri }}
                         style={styles.modalImage}
@@ -302,7 +456,6 @@ export default function StudentDetailScreen() {
                 ))}
               </ScrollView>
             </View>
-
             {selectedImage.uris.length > 1 && (
               <View style={styles.modalNavContainer}>
                 <TouchableOpacity
@@ -321,6 +474,59 @@ export default function StudentDetailScreen() {
               </View>
             )}
           </View>
+        </Modal>
+      )}
+
+      {/* Add/Edit Feedback Modal */}
+      {feedbackModalLog && feedbackModalMode && (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => {
+            setFeedbackModalLog(null);
+            setFeedbackModalMode(null);
+            setFeedbackText('');
+          }}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.feedbackModalOverlay}>
+            <View style={styles.feedbackModalContent}>
+              <Text style={styles.feedbackModalTitle}>
+                {feedbackModalMode === 'add' ? 'Add Feedback' : 'Edit Feedback'}
+              </Text>
+              <TextInput
+                style={styles.feedbackInput}
+                placeholder="Add feedback for this study log..."
+                placeholderTextColor="#999"
+                value={feedbackText}
+                onChangeText={setFeedbackText}
+                multiline
+                numberOfLines={4}
+                editable={!savingFeedback}
+              />
+              <View style={styles.feedbackModalButtons}>
+                <TouchableOpacity
+                  style={styles.feedbackCancelButton}
+                  onPress={() => {
+                    setFeedbackModalLog(null);
+                    setFeedbackModalMode(null);
+                    setFeedbackText('');
+                  }}
+                  disabled={savingFeedback}>
+                  <Text style={styles.feedbackCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.feedbackSaveButton}
+                  onPress={saveFeedback}
+                  disabled={savingFeedback}>
+                  <Text style={styles.feedbackSaveText}>
+                    {savingFeedback ? 'Saving...' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
         </Modal>
       )}
     </View>
@@ -472,6 +678,10 @@ const styles = StyleSheet.create({
   logDateContainer: {
     flex: 1,
   },
+  logDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   logDate: {
     fontSize: 16,
     marginBottom: 4,
@@ -619,6 +829,127 @@ const styles = StyleSheet.create({
     color: Prep1stColors.white,
     opacity: 0.9,
     marginTop: 8,
+  },
+  feedbackSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.3)',
+  },
+  feedbackLabel: {
+    fontSize: 12,
+    marginBottom: 4,
+    color: Prep1stColors.white,
+    fontWeight: '600',
+    opacity: 0.9,
+  },
+  feedbackText: {
+    fontSize: 14,
+    color: Prep1stColors.white,
+    opacity: 0.95,
+    marginBottom: 8,
+  },
+  replyLabel: {
+    fontSize: 12,
+    marginTop: 8,
+    marginBottom: 4,
+    color: Prep1stColors.white,
+    fontWeight: '600',
+    opacity: 0.9,
+  },
+  replyText: {
+    fontSize: 14,
+    color: Prep1stColors.white,
+    opacity: 0.95,
+    fontStyle: 'italic',
+  },
+  feedbackButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  feedbackButton: {
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  feedbackButtonText: {
+    color: Prep1stColors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  acknowledgeButton: {
+    marginTop: 12,
+    marginBottom: 8,
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  acknowledgeButtonText: {
+    color: Prep1stColors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  feedbackModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  feedbackModalContent: {
+    backgroundColor: Prep1stColors.gold,
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  feedbackModalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Prep1stColors.white,
+    marginBottom: 16,
+  },
+  feedbackInput: {
+    backgroundColor: Prep1stColors.white,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    color: '#333',
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  feedbackModalButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 16,
+  },
+  feedbackCancelButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+  },
+  feedbackCancelText: {
+    color: Prep1stColors.white,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  feedbackSaveButton: {
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    borderRadius: 8,
+  },
+  feedbackSaveText: {
+    color: Prep1stColors.white,
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 

@@ -1,3 +1,5 @@
+import HomeworkImageViewer from '@/components/HomeworkImageViewer';
+import ActivityIndicatorDot from '@/components/ActivityIndicatorDot';
 import { Prep1stColors } from '@/constants/theme';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -5,17 +7,19 @@ import React, { useEffect, useState } from 'react';
 import {
     Alert,
     Dimensions,
+    KeyboardAvoidingView,
     Modal,
     Platform,
     ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { StudyLog } from '../types';
-import { deleteStudyLog, getClassById, getStudyLogsByStudent, getStudyLogsByStudentAndClass } from '../services/backend';
+import { deleteStudyLog, getClassById, getStudyLogsByStudent, getStudyLogsByStudentAndClass, saveStudyLog } from '../services/backend';
 
 export default function StudentHistoryScreen() {
   const { user } = useAuth();
@@ -24,6 +28,10 @@ export default function StudentHistoryScreen() {
   const [totalHours, setTotalHours] = useState(0);
   const [selectedImage, setSelectedImage] = useState<{ uris: string[]; index: number } | null>(null);
   const [className, setClassName] = useState<string | null>(null);
+  const [replyModalLog, setReplyModalLog] = useState<StudyLog | null>(null);
+  const [replyModalMode, setReplyModalMode] = useState<'edit' | 'add' | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [savingReply, setSavingReply] = useState(false);
 
   useEffect(() => {
     loadLogs();
@@ -155,6 +163,98 @@ export default function StudentHistoryScreen() {
     });
   };
 
+  const getFeedbackFromLog = (log: StudyLog): Array<{ text: string; date: string }> => {
+    if (log.instructorFeedbacks && log.instructorFeedbacks.length > 0) {
+      return log.instructorFeedbacks;
+    }
+    if (log.instructorFeedback) {
+      return [{ text: log.instructorFeedback, date: log.instructorFeedbackDate || log.createdAt || new Date().toISOString() }];
+    }
+    return [];
+  };
+
+  const getRepliesFromLog = (log: StudyLog): Array<{ text: string; date: string }> => {
+    if (log.studentReplies && log.studentReplies.length > 0) {
+      return log.studentReplies;
+    }
+    if (log.studentReply) {
+      return [{ text: log.studentReply, date: log.studentReplyDate || log.createdAt || new Date().toISOString() }];
+    }
+    return [];
+  };
+
+  const hasInstructorFeedback = (log: StudyLog): boolean =>
+    !!log.instructorFeedback || !!(log.instructorFeedbacks && log.instructorFeedbacks.length > 0);
+
+  const openReplyModal = (log: StudyLog, mode: 'edit' | 'add') => {
+    setReplyModalLog(log);
+    setReplyModalMode(mode);
+    const replies = getRepliesFromLog(log);
+    setReplyText(mode === 'edit' && replies.length > 0 ? replies[replies.length - 1].text : '');
+  };
+
+  const saveReply = async () => {
+    if (!replyModalLog || !replyModalMode) return;
+    setSavingReply(true);
+    try {
+      const replies = getRepliesFromLog(replyModalLog);
+      let newReplies: Array<{ text: string; date: string }>;
+      if (replyModalMode === 'edit' && replies.length > 0) {
+        newReplies = [...replies.slice(0, -1)];
+        if (replyText.trim()) {
+          newReplies.push({ text: replyText.trim(), date: new Date().toISOString() });
+        }
+      } else {
+        newReplies = [...replies];
+        if (replyText.trim()) {
+          newReplies.push({ text: replyText.trim(), date: new Date().toISOString() });
+        }
+      }
+      const lastReply = newReplies.length > 0 ? newReplies[newReplies.length - 1] : null;
+      const updatedLog: StudyLog = {
+        ...replyModalLog,
+        studentReplies: newReplies,
+        studentReply: lastReply?.text,
+        studentReplyDate: lastReply?.date,
+      };
+      await saveStudyLog(updatedLog);
+      const idx = logs.findIndex((l) => l.id === replyModalLog.id);
+      if (idx >= 0) {
+        const newLogs = [...logs];
+        newLogs[idx] = updatedLog;
+        setLogs(newLogs);
+      }
+      setReplyModalLog(null);
+      setReplyModalMode(null);
+      setReplyText('');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to save reply');
+      console.error('Save reply error:', error);
+    } finally {
+      setSavingReply(false);
+    }
+  };
+
+  const acknowledgeLog = async (log: StudyLog) => {
+    if (!hasInstructorFeedback(log)) return;
+    try {
+      const updatedLog: StudyLog = {
+        ...log,
+        studentAcknowledgedAt: new Date().toISOString(),
+      };
+      await saveStudyLog(updatedLog);
+      const idx = logs.findIndex((l) => l.id === log.id);
+      if (idx >= 0) {
+        const newLogs = [...logs];
+        newLogs[idx] = updatedLog;
+        setLogs(newLogs);
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Failed to acknowledge');
+      console.error('Acknowledge error:', error);
+    }
+  };
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -188,9 +288,14 @@ export default function StudentHistoryScreen() {
               <View key={log.id} style={styles.logCard}>
                 <View style={styles.logHeader}>
                   <View style={styles.logDateContainer}>
-                    <Text style={styles.logDate}>
-                      {formatDate(log)}
-                    </Text>
+                    <View style={styles.logDateRow}>
+                      <Text style={styles.logDate}>
+                        {formatDate(log)}
+                      </Text>
+                      <ActivityIndicatorDot
+                        visible={hasInstructorFeedback(log) && !log.studentAcknowledgedAt}
+                      />
+                    </View>
                     {log.subject && (
                       <Text style={styles.logSubject}>{log.subject}</Text>
                     )}
@@ -232,6 +337,54 @@ export default function StudentHistoryScreen() {
                 {log.notes && (
                   <Text style={styles.logNotes}>{log.notes}</Text>
                 )}
+                {hasInstructorFeedback(log) && (
+                  <View style={styles.feedbackSection}>
+                    <Text style={styles.feedbackLabel}>Instructor feedback{getFeedbackFromLog(log).length > 1 ? 's' : ''}:</Text>
+                    {getFeedbackFromLog(log).map((f, i) => (
+                      <Text key={i} style={styles.feedbackText}>
+                        {f.text}
+                      </Text>
+                    ))}
+                    {(() => {
+                      const replies = getRepliesFromLog(log);
+                      return replies.length > 0 && (
+                        <>
+                          <Text style={styles.replyLabel}>Your reply{replies.length > 1 ? 's' : ''}:</Text>
+                          {replies.map((r, i) => (
+                            <Text key={i} style={styles.replyText}>
+                              {r.text}
+                            </Text>
+                          ))}
+                        </>
+                      );
+                    })()}
+                  </View>
+                )}
+                {hasInstructorFeedback(log) && (
+                  <View style={styles.replyButtonsRow}>
+                    <TouchableOpacity
+                      style={styles.replyButton}
+                      onPress={() => openReplyModal(log, getRepliesFromLog(log).length > 0 ? 'edit' : 'add')}>
+                      <Text style={styles.replyButtonText}>
+                        {getRepliesFromLog(log).length > 0 ? 'Edit Reply' : 'Reply'}
+                      </Text>
+                    </TouchableOpacity>
+                    {getRepliesFromLog(log).length > 0 && (
+                      <TouchableOpacity
+                        style={styles.replyButton}
+                        onPress={() => openReplyModal(log, 'add')}>
+                        <Text style={styles.replyButtonText}>Add Reply</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+                {hasInstructorFeedback(log) && (
+                  <TouchableOpacity
+                    style={styles.acknowledgeButton}
+                    onPress={() => acknowledgeLog(log)}>
+                    <Text style={styles.acknowledgeButtonText}>Tap to acknowledge</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity
                   style={styles.deleteButton}
                   onPress={() => handleDelete(log)}>
@@ -243,8 +396,16 @@ export default function StudentHistoryScreen() {
         )}
       </ScrollView>
 
-      {/* Full Screen Image Modal */}
-      {selectedImage && (
+      {/* Full Screen Image Modal - Android uses react-native-gesture-image-viewer for zoom */}
+      {Platform.OS === 'android' && selectedImage && (
+        <HomeworkImageViewer
+          visible={true}
+          imageUris={selectedImage.uris}
+          initialIndex={selectedImage.index}
+          onClose={() => setSelectedImage(null)}
+        />
+      )}
+      {Platform.OS !== 'android' && selectedImage && (
         <Modal
           visible={true}
           transparent={true}
@@ -256,7 +417,6 @@ export default function StudentHistoryScreen() {
               onPress={() => setSelectedImage(null)}>
               <Text style={styles.modalCloseText}>✕ Close</Text>
             </TouchableOpacity>
-            
             <View style={styles.modalImageWrapper}>
               <ScrollView
                 horizontal
@@ -278,16 +438,14 @@ export default function StudentHistoryScreen() {
                   <View key={imageIndex} style={styles.modalImageContainer}>
                     <ScrollView
                       maximumZoomScale={5}
-                      minimumZoomScale={1}
+                      minimumZoomScale={0.5}
                       showsVerticalScrollIndicator={false}
                       showsHorizontalScrollIndicator={false}
                       contentContainerStyle={styles.zoomContainer}
                       style={styles.zoomScrollView}
                       bouncesZoom={true}
                       scrollEventThrottle={16}
-                      centerContent={Platform.OS === 'android'}
-                      nestedScrollEnabled={Platform.OS === 'android'}
-                      overScrollMode={Platform.OS === 'android' ? 'always' : 'auto'}>
+                      centerContent={true}>
                       <Image
                         source={{ uri: imageUri }}
                         style={styles.modalImage}
@@ -298,7 +456,6 @@ export default function StudentHistoryScreen() {
                 ))}
               </ScrollView>
             </View>
-
             {selectedImage.uris.length > 1 && (
               <View style={styles.modalNavContainer}>
                 <TouchableOpacity
@@ -317,6 +474,55 @@ export default function StudentHistoryScreen() {
               </View>
             )}
           </View>
+        </Modal>
+      )}
+
+      {/* Reply Modal */}
+      {replyModalLog && (
+        <Modal
+          visible={true}
+          transparent={true}
+          animationType="fade"
+          onRequestClose={() => setReplyModalLog(null)}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.replyModalOverlay}>
+            <View style={styles.replyModalContent}>
+              <Text style={styles.replyModalTitle}>
+                {replyModalMode === 'add' ? 'Add Reply' : 'Reply to Instructor'}
+              </Text>
+              <TextInput
+                style={styles.replyInput}
+                placeholder="Type your reply..."
+                placeholderTextColor="#999"
+                value={replyText}
+                onChangeText={setReplyText}
+                multiline
+                numberOfLines={4}
+                editable={!savingReply}
+              />
+              <View style={styles.replyModalButtons}>
+                <TouchableOpacity
+                  style={styles.replyCancelButton}
+                  onPress={() => {
+                    setReplyModalLog(null);
+                    setReplyModalMode(null);
+                    setReplyText('');
+                  }}
+                  disabled={savingReply}>
+                  <Text style={styles.replyCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.replySaveButton}
+                  onPress={saveReply}
+                  disabled={savingReply}>
+                  <Text style={styles.replySaveText}>
+                    {savingReply ? 'Saving...' : replyModalMode === 'add' ? 'Add Reply' : 'Save'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
         </Modal>
       )}
     </View>
@@ -426,6 +632,10 @@ const styles = StyleSheet.create({
   },
   logDateContainer: {
     flex: 1,
+  },
+  logDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   logDate: {
     fontSize: 16,
@@ -576,6 +786,127 @@ const styles = StyleSheet.create({
     opacity: 0.9,
     marginBottom: 12,
     marginTop: 8,
+  },
+  feedbackSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.3)',
+  },
+  feedbackLabel: {
+    fontSize: 12,
+    marginBottom: 4,
+    color: Prep1stColors.white,
+    fontWeight: '600',
+    opacity: 0.9,
+  },
+  feedbackText: {
+    fontSize: 14,
+    color: Prep1stColors.white,
+    opacity: 0.95,
+    marginBottom: 8,
+  },
+  replyLabel: {
+    fontSize: 12,
+    marginTop: 8,
+    marginBottom: 4,
+    color: Prep1stColors.white,
+    fontWeight: '600',
+    opacity: 0.9,
+  },
+  replyText: {
+    fontSize: 14,
+    color: Prep1stColors.white,
+    opacity: 0.95,
+    fontStyle: 'italic',
+  },
+  replyButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  replyButton: {
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  replyButtonText: {
+    color: Prep1stColors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  acknowledgeButton: {
+    marginTop: 12,
+    marginBottom: 8,
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  acknowledgeButtonText: {
+    color: Prep1stColors.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  replyModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  replyModalContent: {
+    backgroundColor: Prep1stColors.gold,
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  replyModalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: Prep1stColors.white,
+    marginBottom: 16,
+  },
+  replyInput: {
+    backgroundColor: Prep1stColors.white,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    color: '#333',
+    minHeight: 100,
+    textAlignVertical: 'top',
+  },
+  replyModalButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 16,
+  },
+  replyCancelButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+  },
+  replyCancelText: {
+    color: Prep1stColors.white,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  replySaveButton: {
+    backgroundColor: Prep1stColors.purple,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    borderRadius: 8,
+  },
+  replySaveText: {
+    color: Prep1stColors.white,
+    fontSize: 16,
+    fontWeight: '600',
   },
   deleteButton: {
     alignSelf: 'flex-end',

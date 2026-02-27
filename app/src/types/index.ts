@@ -20,6 +20,14 @@ export interface StudyLog {
   notes?: string;
   createdAt: string; // ISO timestamp
   classId?: string; // Optional class ID to associate log with a class
+  instructorFeedback?: string; // Legacy: first/last feedback (kept for backward compatibility)
+  instructorFeedbackDate?: string;
+  instructorFeedbacks?: Array<{ text: string; date: string }>; // Multiple instructor feedbacks
+  studentReply?: string; // Legacy: first/last reply (kept for backward compatibility)
+  studentReplyDate?: string;
+  studentReplies?: Array<{ text: string; date: string }>; // Multiple student replies
+  studentAcknowledgedAt?: string; // When student acknowledged instructor feedback
+  instructorAcknowledgedAt?: string; // When instructor acknowledged upload/reply
 }
 
 export interface Class {
