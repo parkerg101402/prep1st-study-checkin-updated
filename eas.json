@@ -20,11 +20,7 @@
       }
     },
     "production": {
-      "ios": {
-        "bundleIdentifier": "com.prep1st.satstudy"
-      },
       "android": {
-        "package": "com.prep1st.satstudy",
         "buildType": "app-bundle"
       },
       "env": {

@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.prep1st.satstudy",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "This app needs access to your photo library to upload study work images.",
         "NSCameraUsageDescription": "This app needs access to your camera to take photos of your study work.",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.prep1st.satstudy",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#6B46C1",
         "foregroundImage": "./assets/images/icon.png"
